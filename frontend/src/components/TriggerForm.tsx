@@ -12,11 +12,36 @@ interface Field {
   initial: string;
 }
 
-/** Flatten `anyOf: [{type: string}, {type: null}]`, which is how pydantic emits optionals. */
-function unwrap(property: JsonSchemaProperty): JsonSchemaProperty {
-  if (!property.anyOf) return property;
-  const concrete = property.anyOf.find((branch) => branch.type !== "null");
-  return { ...property, ...(concrete ?? {}) };
+type Definitions = Record<string, JsonSchemaProperty>;
+
+/**
+ * Resolve `$ref: "#/$defs/Tone"`, which is what pydantic emits for an Enum-typed
+ * field. Without this, an enum declared as `class Tone(str, Enum)` rather than
+ * `Literal[...]` would silently render as a free-text box.
+ */
+function deref(property: JsonSchemaProperty, defs: Definitions): JsonSchemaProperty {
+  const ref = property.$ref ?? property.allOf?.[0]?.$ref;
+  if (!ref) return property;
+  const target = defs[ref.split("/").pop() ?? ""];
+  if (!target) return property;
+
+  const own = { ...property };
+  delete own.$ref;
+  delete own.allOf;
+  // The field's own keys win: pydantic leaves `default` and `description` on the
+  // property and puts `title`, `type` and `enum` on the definition.
+  return { ...target, ...own };
+}
+
+/** Flatten `anyOf: [X, {type: null}]`, which is how pydantic emits optionals. */
+function unwrap(property: JsonSchemaProperty, defs: Definitions): JsonSchemaProperty {
+  const resolved = deref(property, defs);
+  if (!resolved.anyOf) return resolved;
+  const concrete = resolved.anyOf
+    .map((branch) => deref(branch, defs))
+    .find((branch) => branch.type !== "null");
+  // Outer keys last so the field's own title and default survive the flattening.
+  return { ...(concrete ?? {}), ...resolved };
 }
 
 /**
@@ -26,8 +51,9 @@ function unwrap(property: JsonSchemaProperty): JsonSchemaProperty {
 function toFields(workflow: Workflow, prefill: Record<string, unknown>): Field[] {
   const schema = workflow.input_schema;
   const required = new Set(schema.required ?? []);
+  const defs = schema.$defs ?? {};
   return Object.entries(schema.properties ?? {}).map(([name, raw]) => {
-    const property = unwrap(raw);
+    const property = unwrap(raw, defs);
     const fallback = property.default ?? property.enum?.[0] ?? "";
     const value = prefill[name] ?? fallback;
     return {

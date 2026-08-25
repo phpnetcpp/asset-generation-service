@@ -26,11 +26,16 @@ export interface JsonSchemaProperty {
   maxLength?: number;
   examples?: string[];
   anyOf?: JsonSchemaProperty[];
+  // pydantic emits a reference into `$defs` for Enum-typed fields rather than
+  // inlining them the way it does for `Literal`.
+  $ref?: string;
+  allOf?: JsonSchemaProperty[];
 }
 
 export interface JsonSchema {
   properties?: Record<string, JsonSchemaProperty>;
   required?: string[];
+  $defs?: Record<string, JsonSchemaProperty>;
 }
 
 export interface Workflow {

@@ -5,7 +5,8 @@ FastAPI + SQLite backend, minimal React UI, two mocked workflows, versioned asse
 cost and latency accounting.
 
 Timeboxed to roughly four hours. The interesting decisions are explained below; the sections
-follow the questions in the brief.
+follow the questions in the brief. [WALKTHROUGH.md](WALKTHROUGH.md) is the short tour, including
+the parts I am least happy with.
 
 ## Running it
 
@@ -14,7 +15,7 @@ Backend (Python 3.11+):
 ```bash
 cd backend
 python -m venv .venv
-.venv/Scripts/activate          # macOS/Linux: source .venv/bin/activate
+source .venv/bin/activate            # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python -m uvicorn app.main:app --reload --port 8000
 ```
@@ -30,7 +31,7 @@ npm run dev                     # http://localhost:5173, proxies /api to :8000
 Tests:
 
 ```bash
-cd backend && python -m pytest        # 17 tests, ~3 seconds
+cd backend && python -m pytest        # 18 tests, ~4 seconds
 ```
 
 The database (`backend/assets.db`) and two demo projects are created on first start. Interactive
@@ -231,10 +232,11 @@ What I deliberately did not build, and what I would revisit first:
   a thousand assets per project.
 - **No authentication.** A hardcoded user in [seed.py](backend/app/seed.py), read through one
   dependency, and every query is already scoped by `org_id`.
-- **Tests cover the domain, not the UI.** 17 backend tests: versioning, failure and retry
+- **Tests cover the domain, not the UI.** 18 backend tests: versioning, failure and retry
   preserving inputs, cost and latency aggregation, duplicate delivery, crash recovery, input
-  validation, project scoping. No React tests - with the app this thin, a Playwright pass over the
-  real flow would buy more than component tests, and neither fits the budget.
+  validation, project scoping, and one run through the real worker pool. No React tests - with the
+  app this thin, a Playwright pass over the real flow would buy more than component tests, and
+  neither fits the budget.
 - **The UI is functional, not polished.** No optimistic updates, no toasts; errors render as plain
   text. A second in-flight run replaces the first in the run panel rather than showing a queue.
 

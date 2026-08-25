@@ -1,5 +1,9 @@
+import asyncio
+
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from app.main import create_app
 from app.models import Run, RunAttempt, RunStatus
 from app.runner.worker import INTERRUPTED_ERROR, recover_interrupted_runs
 
@@ -119,3 +123,42 @@ async def test_runs_stranded_by_a_restart_are_failed_and_retryable(
     retried = await client.post(f"/api/runs/{run['id']}/retry")
     assert retried.status_code == 202
     assert (await client.get(f"/api/runs/{run['id']}")).json()["status"] == "succeeded"
+
+
+async def test_the_real_worker_pool_executes_a_run_off_the_request_path(settings):
+    """The rest of the suite swaps in the inline queue, so cover what actually ships.
+
+    Builds the app with no queue override, which wires up `InMemoryJobQueue` plus
+    the `WorkerPool` started in the lifespan handler.
+    """
+    # Enough simulated latency that the trigger provably returns before the
+    # workflow has finished, without making the test slow.
+    settings.workflow_speed_factor = 0.05
+    app = create_app(settings=settings)
+
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+            project_id = (await client.get("/api/projects")).json()[0]["id"]
+            response = await client.post(
+                "/api/runs",
+                json={
+                    "workflow_slug": "marketing_copy",
+                    "project_id": project_id,
+                    "inputs": {"topic": "Winter coats"},
+                },
+            )
+            assert response.status_code == 202
+            triggered = response.json()
+            assert triggered["status"] in ("queued", "running"), "no work on the request path"
+
+            # What a poll loop waits for, minus the sleeping.
+            await asyncio.wait_for(app.state.queue.drain(), timeout=10)
+
+            run = (await client.get(f"/api/runs/{triggered['id']}")).json()
+            assert run["status"] == "succeeded"
+            assert run["attempts"][0]["latency_ms"] is not None
+            assert run["total_cost_micro_usd"] > 0
+
+            asset = (await client.get(f"/api/assets/{run['asset_id']}")).json()
+            assert asset["version_count"] == 1
